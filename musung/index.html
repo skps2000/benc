@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>無聲 FILM</title>
+<meta name="description" content="말하면 자막이 되는 무성영화 카메라">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="無聲">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nanum+Myeongjo:wght@400;700;800&family=Noto+Serif+KR:wght@700;900&display=swap">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app" class="mode-silent">
+  <video id="cam" playsinline muted autoplay></video>
+
+  <!-- 뷰파인더 -->
+  <div id="viewfinder">
+    <canvas id="vf"></canvas>
+    <div id="picker">
+      <button data-stock="silver"><span>1927</span></button>
+      <button data-stock="sepia"><span>SEPIA</span></button>
+      <button data-stock="amber"><span>NITRATE</span></button>
+      <button data-stock="night"><span>NIGHT</span></button>
+    </div>
+    <div id="focus"></div>
+    <div id="caption"><span></span></div>
+    <div id="countdown"></div>
+    <div id="nocam"><p>카메라를 켜는 중…</p></div>
+    <div id="blink"></div>
+  </div>
+  <div id="flashfx"></div>
+
+  <!-- 상단 바 -->
+  <header id="topbar">
+    <button id="btn-flash" class="tb" aria-label="플래시">
+      <svg viewBox="0 0 24 24"><path d="M13.5 2.5 5.5 13.5h6l-1 8 8-11h-6z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+      <span id="flash-label">끔</span>
+    </button>
+    <div id="flash-opts" class="opts">
+      <button data-flash="auto">자동</button><button data-flash="on">켬</button><button data-flash="off">끔</button>
+    </div>
+    <button id="btn-fps" class="tb"><span id="fps-label">18 fps</span></button>
+    <button id="btn-timer" class="tb" aria-label="타이머">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="7.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M12 13V8.6M10 3.2h4M12 3.2v2.3M18.2 6.3l1.3-1.3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+      <span id="timer-label"></span>
+    </button>
+    <div id="timer-opts" class="opts">
+      <button data-timer="0">끔</button><button data-timer="3">3초</button><button data-timer="10">10초</button>
+    </div>
+    <button id="btn-flip" class="tb" aria-label="카메라 전환">
+      <svg viewBox="0 0 30 24"><path d="M3.5 7.5h5l2-3h9l2 3h5v12h-23z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M11 13.6a4.2 4.2 0 0 1 7.3-2.6M19 13.4a4.2 4.2 0 0 1-7.3 2.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="m18.6 9.2-.2 2.1-2.1-.3M11.4 17.8l.2-2.1 2.1.3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <div id="rec-time">00:00:00</div>
+  </header>
+
+  <!-- 하단 바 -->
+  <footer id="bottombar">
+    <div id="modes"><div id="modes-track">
+      <button data-mode="silent">무성영화</button>
+      <button data-mode="photo">사진</button>
+      <button data-mode="lobby">로비카드</button>
+    </div></div>
+    <div id="controls">
+      <button id="thumb" aria-label="필름통"></button>
+      <button id="shutter" aria-label="셔터"><span></span></button>
+      <button id="btn-filter" aria-label="필름">
+        <svg viewBox="0 0 28 28"><circle class="c1" cx="14" cy="10.2" r="5.6"/><circle class="c2" cx="10.6" cy="16" r="5.6"/><circle class="c3" cx="17.4" cy="16" r="5.6"/></svg>
+      </button>
+    </div>
+  </footer>
+
+  <!-- 자막 확인 -->
+  <section id="editor" class="screen light" hidden>
+    <nav class="navbar">
+      <button id="ed-discard">버리기</button>
+      <h1>자막</h1>
+      <button id="ed-develop" class="bold">현상</button>
+    </nav>
+    <div class="scroll">
+      <p class="group-title">제목</p>
+      <div class="group"><div class="cell"><input id="ed-title" type="text" maxlength="30" autocomplete="off"></div></div>
+      <p class="group-title">대사 카드</p>
+      <div class="group" id="ed-lines"></div>
+      <div class="group" style="margin-top:-1px"><button class="cell action" id="ed-add">자막 추가</button></div>
+      <p class="group-foot" id="ed-note"></p>
+    </div>
+  </section>
+
+  <!-- 현상 중 -->
+  <section id="developing" class="screen" hidden>
+    <canvas id="dev-canvas"></canvas>
+    <div class="bar"><i id="dev-bar"></i></div>
+    <p id="dev-label">현상 중…</p>
+  </section>
+
+  <!-- 필름통 -->
+  <section id="viewer" class="screen" hidden>
+    <nav class="navbar">
+      <button id="vw-done">완료</button>
+      <h1 id="vw-title"><b></b><small></small></h1>
+      <span style="width:58px"></span>
+    </nav>
+    <div id="slides"></div>
+    <div id="vw-empty">사진 또는 영상 없음</div>
+    <nav class="toolbar">
+      <button id="vw-share" aria-label="공유">
+        <svg viewBox="0 0 24 24"><path d="M8 8.5H6v12h12v-12h-2M12 15V2.8M8.4 6.2 12 2.6l3.6 3.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <span id="vw-kind"></span>
+      <button id="vw-trash" aria-label="삭제">
+        <svg viewBox="0 0 24 24"><path d="M4 6h16M9.5 6V3.5h5V6M6 6l1 15h10l1-15M10 10v7M14 10v7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+    </nav>
+  </section>
+
+  <!-- 액션 시트 -->
+  <div id="sheet" hidden>
+    <div class="sheet-panel">
+      <div class="sheet-group"><button id="sheet-ok" class="danger"></button></div>
+      <div class="sheet-group"><button id="sheet-cancel" class="bold">취소</button></div>
+    </div>
+  </div>
+
+  <div id="toast"></div>
+</div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
