@@ -6,6 +6,7 @@
 import { FilmRenderer } from './film.js';
 import { cardCanvas, loadFonts, SCREAMS } from './cards.js';
 import { Piano, HorrorScore } from './piano.js';
+import { trackFaces } from './face.js';
 
 export const OUT_W = 540, OUT_H = 960, OUT_FPS = 24;
 
@@ -54,6 +55,9 @@ export async function develop({ frames, fps, titles, filmTitle, stock, genre = '
 
   await loadFonts([filmTitle, ...titles.map(t => t.text)]);
 
+  // ── 얼굴 찾기 (못 찾으면 화면 가운데로 아이리스)
+  const track = await trackFaces(frames, { onProgress: p => onProgress(p, 'face') });
+
   // ── 타임라인
   const plan = [];
   const addCard = (canvas, sec, extra = {}) => {
@@ -76,7 +80,7 @@ export async function develop({ frames, fps, titles, filmTitle, stock, genre = '
 
   addCard(card('title', filmTitle), horror ? 3.4 : 2.8);
   let cursor = 0;
-  for (const t of [...titles].filter(t => t.text.trim()).sort((a, b) => a.t - b.t)) {
+  for (const t of [...titles].filter(t => t.text.trim() || t.scream).sort((a, b) => a.t - b.t)) {
     let idx = frames.findIndex(f => f.t >= t.t);
     if (idx < 0) idx = frames.length;
     if (idx > cursor) { addFrames(cursor, idx); cursor = idx; }
@@ -90,10 +94,18 @@ export async function develop({ frames, fps, titles, filmTitle, stock, genre = '
   addFrames(cursor, frames.length);
   addCard(card('end'), horror ? 3.4 : 2.8, { hit: horror });
 
-  const total = plan.length;
-  const footage = plan.map((p, k) => (p.frame !== undefined ? k : -1)).filter(k => k >= 0);
+  let footage = plan.map((p, k) => (p.frame !== undefined ? k : -1)).filter(k => k >= 0);
   const firstFoot = footage.length ? footage[0] : -1;
-  const lastFoot = footage.length ? footage[footage.length - 1] : -1;
+  const lastMove = footage.length ? footage[footage.length - 1] : -1;
+  // 얼굴을 찾았으면: 마지막 장면에서 얼굴(공포는 두 눈) 위로 원이 조여든 채 잠시 멈췄다가 닫힌다
+  if (track && lastMove >= 0) {
+    const f = plan[lastMove].frame, extra = [];
+    for (let i = 0; i < (horror ? 22 : 16); i++) extra.push({ frame: f, irisHold: true });
+    for (let i = 0; i <= 6; i++) extra.push({ frame: f, irisClose: i / 6 });
+    plan.splice(lastMove + 1, 0, ...extra);
+    footage = plan.map((p, k) => (p.frame !== undefined ? k : -1)).filter(k => k >= 0);
+  }
+  const total = plan.length;
   const posterAt = footage.length ? footage[Math.min(footage.length - 1, 8)] : 0;
 
   // ── 그리기 준비
@@ -107,8 +119,28 @@ export async function develop({ frames, fps, titles, filmTitle, stock, genre = '
   const tilt = horror ? (Math.random() < 0.5 ? -1 : 1) * (0.045 + Math.random() * 0.03) : 0;
   let score = null;
   const loader = new FrameLoader(frames);
-  const maxR = Math.hypot(OUT_W, OUT_H) / 2;
   let poster = null;
+
+  // 원본 프레임의 좌표 → 기울어진(공포) 화면 위 좌표. 셰이더의 회전/확대를 거꾸로 따라간다.
+  const zoom = 1 + Math.abs(tilt) * 1.8, aspect = OUT_W / OUT_H;
+  const toScreen = (x, y) => {
+    if (!tilt) return [x, y];
+    const ux = (x / OUT_W - 0.5) * aspect * zoom, uy = (0.5 - y / OUT_H) * zoom;
+    const c = Math.cos(tilt), sn = Math.sin(tilt);
+    const vx = c * ux + sn * uy, vy = -sn * ux + c * uy;
+    return [(vx / aspect + 0.5) * OUT_W, (0.5 - vy) * OUT_H];
+  };
+  /** 아이리스가 조여들 목표: 희극은 얼굴, 공포는 두 눈만 */
+  const irisTarget = frame => {
+    if (!track) return { x: OUT_W / 2, y: OUT_H / 2, rx: 0, ry: 0 };
+    const f = track[frame];
+    if (horror) {
+      const [x, y] = toScreen(f.ex, f.ey);
+      return { x, y, rx: f.ed * 1.3 * zoom, ry: f.ed * 0.55 * zoom };
+    }
+    return { x: f.x, y: f.y, rx: f.r * 1.15, ry: f.r * 1.15 };
+  };
+  const farthest = (x, y) => Math.max(Math.hypot(x, y), Math.hypot(OUT_W - x, y), Math.hypot(x, OUT_H - y), Math.hypot(OUT_W - x, OUT_H - y));
 
   async function draw(k) {
     const p = plan[k];
@@ -130,17 +162,28 @@ export async function develop({ frames, fps, titles, filmTitle, stock, genre = '
     }
     if (p.hit && score) score.hit(p.shake ? 1 : 0.6);
 
-    // 아이리스 인/아웃
-    let r = null;
+    // 아이리스 인/아웃 (얼굴을 따라 움직인다)
+    let iris = null;
     if (p.frame !== undefined) {
-      const pin = (k - firstFoot) / 12, pout = (lastFoot - k) / 16;
-      if (pin < 1) r = ease(pin) * maxR;
-      if (pout < 1) r = Math.min(r ?? maxR, ease(pout) * maxR);
+      const tg = irisTarget(p.frame), R = farthest(tg.x, tg.y);
+      if (p.irisHold) iris = tg;
+      else if (p.irisClose !== undefined) {
+        const q = 1 - ease(p.irisClose);
+        iris = { ...tg, rx: tg.rx * q, ry: tg.ry * q };
+      } else {
+        const pin = (k - firstFoot) / 12, pout = (lastMove - k) / 16;
+        if (pout < 1 && pout <= pin) { // 닫히는 중: 화면 전체 → 얼굴 크기
+          const t = ease(pout);
+          iris = { x: tg.x, y: tg.y, rx: tg.rx + (R - tg.rx) * t, ry: tg.ry + (R - tg.ry) * t };
+        } else if (pin < 1) { // 열리는 중: 얼굴에서부터 퍼진다
+          iris = { x: tg.x, y: tg.y, rx: R * ease(pin), ry: R * ease(pin) };
+        }
+      }
     }
-    if (r !== null) {
+    if (iris) {
       ctx.beginPath();
       ctx.rect(0, 0, OUT_W, OUT_H);
-      ctx.arc(OUT_W / 2, OUT_H / 2, Math.max(0, r), 0, Math.PI * 2, true);
+      ctx.ellipse(iris.x, iris.y, Math.max(0.01, iris.rx), Math.max(0.01, iris.ry), 0, 0, Math.PI * 2);
       ctx.fillStyle = '#000';
       ctx.fill('evenodd');
     }

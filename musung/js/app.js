@@ -4,6 +4,7 @@ import { FilmRenderer, STOCKS, STOCK_ORDER } from './film.js';
 import { develop, OUT_W, OUT_H, pickMime } from './develop.js';
 import { composeLobby, randomTitle, isGenreTitle, isScream, loadFonts } from './cards.js';
 import * as store from './store.js';
+import { preloadFaceDetector } from './face.js';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -318,6 +319,7 @@ const mmss = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2
 
 function openEditor() {
   state.screen = 'editor';
+  preloadFaceDetector(); // 자막을 고치는 동안 얼굴 인식 모델을 미리 받아둔다
   $('#editor').hidden = false;
   $('#ed-title').value = randomTitle(state.genre);
   const list = $('#ed-lines');
@@ -397,7 +399,10 @@ $('#ed-develop').onclick = async () => {
     const out = await develop({
       frames: rec.frames, fps: rec.fps, titles, filmTitle, stock: rec.stock, genre: state.genre, audioCtx: ac,
       comp: $('#dev-canvas'),
-      onProgress: p => { bar.style.width = (p * 100).toFixed(1) + '%'; label.textContent = `현상 중… ${Math.round(p * 100)}%`; },
+      onProgress: (p, phase) => {
+        bar.style.width = (p * 100).toFixed(1) + '%';
+        label.textContent = `${phase === 'face' ? '얼굴 찾는 중' : '현상 중'}… ${Math.round(p * 100)}%`;
+      },
     });
     const id = await store.add({ type: 'video', genre: state.genre, blob: out.blob, mime: out.mime, poster: out.poster, title: filmTitle, created: Date.now() });
     rec = null;
