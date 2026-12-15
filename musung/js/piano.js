@@ -13,6 +13,33 @@ function rng(seed) {
   };
 }
 
+/** 영사기 돌아가는 소리: 좁은 대역 노이즈를 fps로 두드림 */
+export function projector(ctx, out, fps, level = 1) {
+  const len = ctx.sampleRate * 2;
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  src.loop = true;
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.value = 1900;
+  bp.Q.value = 0.9;
+  const g = ctx.createGain();
+  g.gain.value = 0.012 * level;
+  const lfo = ctx.createOscillator();
+  lfo.type = 'square';
+  lfo.frequency.value = fps;
+  const depth = ctx.createGain();
+  depth.gain.value = 0.009 * level;
+  lfo.connect(depth).connect(g.gain);
+  src.connect(bp).connect(g).connect(out);
+  src.start();
+  lfo.start();
+  return [src, lfo];
+}
+
 const CH = {
   C:    { r: 36, iv: [0, 4, 7] },
   C7:   { r: 36, iv: [0, 4, 7, 10] },
@@ -71,35 +98,7 @@ export class Piano {
     this.step = 0;
     this.timer = setInterval(() => this.schedule(), 40);
     this.schedule();
-    this.projector();
-  }
-
-  /** 영사기 돌아가는 소리: 좁은 대역 노이즈를 fps로 두드림 */
-  projector() {
-    const ctx = this.ctx;
-    const len = ctx.sampleRate * 2;
-    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-    src.loop = true;
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.value = 1900;
-    bp.Q.value = 0.9;
-    const g = ctx.createGain();
-    g.gain.value = 0.012;
-    const lfo = ctx.createOscillator();
-    lfo.type = 'square';
-    lfo.frequency.value = this.fps;
-    const depth = ctx.createGain();
-    depth.gain.value = 0.009;
-    lfo.connect(depth).connect(g.gain);
-    src.connect(bp).connect(g).connect(this.master);
-    src.start();
-    lfo.start();
-    this.nodes.push(src, lfo);
+    this.nodes.push(...projector(this.ctx, this.master, this.fps));
   }
 
   schedule() {
@@ -189,7 +188,224 @@ export class Piano {
     h.stop(end);
   }
 
+  hit() {} // 희극에는 효과음 없음
+
   fadeOut(sec = 1.2) {
+    const t = this.ctx.currentTime;
+    this.master.gain.cancelScheduledValues(t);
+    this.master.gain.setValueAtTime(this.master.gain.value || 1, t);
+    this.master.gain.exponentialRampToValueAtTime(0.0001, t + sec);
+  }
+
+  stop() {
+    clearInterval(this.timer);
+    for (const n of this.nodes) { try { n.stop(); } catch {} }
+    try { this.master.disconnect(); } catch {}
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// 공포 반주: 불협화음 오르간 드론, 심장 박동, 반음씩 내려가는 피아노,
+// 갑자기 부풀었다 꺼지는 트레몰로 현, 그리고 놀래키는 "쾅".
+
+export class HorrorScore {
+  constructor(ctx, out, { seed = Date.now(), fps = 18 } = {}) {
+    this.ctx = ctx;
+    this.rand = rng(seed);
+    this.fps = fps;
+    this.nodes = [];
+    this.master = ctx.createGain();
+    this.master.gain.value = 0.0001;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -14;
+    comp.ratio.value = 6;
+
+    // 직접 만든 잔향 (긴 꼬리의 노이즈 임펄스)
+    const len = Math.floor(ctx.sampleRate * 3.2);
+    const ir = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let c = 0; c < 2; c++) {
+      const d = ir.getChannelData(c);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.6);
+    }
+    const verb = ctx.createConvolver();
+    verb.buffer = ir;
+    const wet = ctx.createGain();
+    wet.gain.value = 0.55;
+    this.bus = ctx.createGain();
+    this.bus.gain.value = 0.5;
+    this.bus.connect(comp);
+    this.bus.connect(verb).connect(wet).connect(comp);
+    comp.connect(this.master).connect(out);
+    this.motif = 62 + Math.floor(this.rand() * 5);
+  }
+
+  start() {
+    const ctx = this.ctx, t = ctx.currentTime;
+    this.master.gain.setValueAtTime(0.0001, t);
+    this.master.gain.exponentialRampToValueAtTime(1, t + 2.5);
+    this.drone(t);
+    this.nodes.push(...projector(ctx, this.master, this.fps, 0.8));
+    this.next = t + 0.6;
+    this.beat = 0;
+    this.nextPiano = 3 + Math.floor(this.rand() * 3);
+    this.nextStrings = 6 + Math.floor(this.rand() * 4);
+    this.timer = setInterval(() => this.schedule(), 50);
+    this.schedule();
+  }
+
+  /** 반음 차이 두 음이 맞부딪히는 낮은 오르간 */
+  drone(t) {
+    const ctx = this.ctx;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 380;
+    lp.Q.value = 4;
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 0.09;
+    const lfoAmt = ctx.createGain();
+    lfoAmt.gain.value = 220;
+    lfo.connect(lfoAmt).connect(lp.frequency);
+    const g = ctx.createGain();
+    g.gain.value = 0.11;
+    lp.connect(g).connect(this.bus);
+    for (const m of [38, 39, 45.03]) {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = 440 * Math.pow(2, (m - 69) / 12);
+      o.connect(lp);
+      o.start(t);
+      this.nodes.push(o);
+    }
+    lfo.start(t);
+    this.nodes.push(lfo);
+  }
+
+  schedule() {
+    const beatLen = 60 / 62;
+    while (this.next < this.ctx.currentTime + 0.3) {
+      const t = this.next;
+      this.heartbeat(t);
+      if (--this.nextPiano <= 0) {
+        this.pianoNote(t + beatLen * 0.5);
+        this.nextPiano = 2 + Math.floor(this.rand() * 4);
+      }
+      if (--this.nextStrings <= 0) {
+        this.strings(t, 2.5 + this.rand() * 2.5);
+        this.nextStrings = 8 + Math.floor(this.rand() * 6);
+      }
+      this.next += beatLen;
+      this.beat++;
+    }
+  }
+
+  thump(t, f, vel) {
+    const ctx = this.ctx;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(f * 1.6, t);
+    o.frequency.exponentialRampToValueAtTime(f, t + 0.08);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vel, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
+    o.connect(g).connect(this.master); // 심장 소리는 잔향 없이 가깝게
+    o.start(t);
+    o.stop(t + 0.4);
+  }
+
+  heartbeat(t) {
+    this.thump(t, 52, 0.55);
+    this.thump(t + 0.26, 48, 0.38);
+  }
+
+  /** 반음씩 미끄러져 내려가는 피아노 한 음 */
+  pianoNote(t) {
+    const ctx = this.ctx;
+    const step = this.rand() < 0.75 ? -1 : (this.rand() < 0.5 ? 6 : -6); // 반음 하강, 가끔 트라이톤 도약
+    this.motif += step;
+    if (this.motif < 52) this.motif += 12;
+    if (this.motif > 74) this.motif -= 12;
+    for (const m of [this.motif, this.motif - 11]) { // 장7도로 비틀어 겹친다
+      const f = 440 * Math.pow(2, (m - 69) / 12);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.32, t + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 3);
+      g.connect(this.bus);
+      for (const det of [-5, 5]) {
+        const o = ctx.createOscillator();
+        o.type = 'triangle';
+        o.frequency.value = f;
+        o.detune.value = det;
+        o.connect(g);
+        o.start(t);
+        o.stop(t + 3.1);
+      }
+    }
+  }
+
+  /** 높은 음역 클러스터가 떨리며 부풀었다 사라진다 */
+  strings(t, dur) {
+    const ctx = this.ctx;
+    const base = 76 + Math.floor(this.rand() * 6);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.09, t + dur * 0.6);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    const trem = ctx.createGain();
+    trem.gain.value = 0.6;
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 11;
+    const amt = ctx.createGain();
+    amt.gain.value = 0.4;
+    lfo.connect(amt).connect(trem.gain);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 2600;
+    trem.connect(lp).connect(g).connect(this.bus);
+    for (const m of [base, base + 1, base + 6]) {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = 440 * Math.pow(2, (m - 69) / 12);
+      o.detune.value = (this.rand() - 0.5) * 14;
+      o.connect(trem);
+      o.start(t);
+      o.stop(t + dur + 0.1);
+    }
+    lfo.start(t);
+    lfo.stop(t + dur + 0.1);
+  }
+
+  /** 놀래키는 순간: 날카로운 불협화음 + 낮은 쿵 */
+  hit(strength = 1) {
+    const ctx = this.ctx, t = ctx.currentTime + 0.01;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.5 * strength, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.4);
+    g.connect(this.bus);
+    for (const m of [73, 74, 79, 80, 86]) {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = 440 * Math.pow(2, (m - 69) / 12);
+      o.connect(g);
+      o.start(t);
+      o.stop(t + 1.5);
+    }
+    const boom = ctx.createOscillator();
+    const bg = ctx.createGain();
+    boom.type = 'sine';
+    boom.frequency.setValueAtTime(110, t);
+    boom.frequency.exponentialRampToValueAtTime(32, t + 0.6);
+    bg.gain.setValueAtTime(0.0001, t);
+    bg.gain.exponentialRampToValueAtTime(0.9 * strength, t + 0.01);
+    bg.gain.exponentialRampToValueAtTime(0.0001, t + 1.2);
+    boom.connect(bg).connect(this.master);
+    boom.start(t);
+    boom.stop(t + 1.3);
+  }
+
+  fadeOut(sec = 1.5) {
     const t = this.ctx.currentTime;
     this.master.gain.cancelScheduledValues(t);
     this.master.gain.setValueAtTime(this.master.gain.value || 1, t);

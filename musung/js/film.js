@@ -6,6 +6,9 @@ export const STOCKS = {
   sepia:  { name: 'SEPIA',   lo: [0.11, 0.06, 0.03],  hi: [1.00, 0.90, 0.72], grain: 0.10, contrast: 1.30 },
   amber:  { name: 'NITRATE', lo: [0.13, 0.05, 0.00],  hi: [1.00, 0.80, 0.46], grain: 0.12, contrast: 1.34 },
   night:  { name: 'NIGHT',   lo: [0.00, 0.03, 0.12],  hi: [0.62, 0.80, 1.00], grain: 0.10, contrast: 1.30 },
+  // 공포 장르 전용 (필름 고르기에는 나오지 않음)
+  crypt:  { name: 'CRYPT',   lo: [0.00, 0.025, 0.015], hi: [0.70, 0.94, 0.76], grain: 0.13, contrast: 1.75, vig: 0.10 },
+  blood:  { name: 'BLOOD',   lo: [0.05, 0.00, 0.00],  hi: [1.00, 0.40, 0.34], grain: 0.13, contrast: 1.80, vig: 0.10 },
 };
 export const STOCK_ORDER = ['silver', 'sepia', 'amber', 'night'];
 
@@ -23,7 +26,7 @@ precision mediump float;
 varying vec2 v;
 uniform sampler2D tex;
 uniform vec2 uvScale, uvOffset, texel, res, weave;
-uniform float flipX, seed, flicker, grain, contrast;
+uniform float flipX, seed, flicker, grain, contrast, tilt, vigFloor;
 uniform float scratchA, scratchX, scratch2X, dustSeed;
 uniform vec3 lo, hi;
 
@@ -38,7 +41,14 @@ float lum(vec2 uv) {
   return dot(texture2D(tex, t).rgb, vec3(0.299, 0.587, 0.114));
 }
 void main() {
-  vec2 uv = v + weave;
+  // 더치 앵글: 화면 기울이기 (가장자리가 비지 않게 살짝 확대)
+  vec2 uv = v - 0.5;
+  float aspect = res.x / res.y;
+  uv.x *= aspect;
+  float cs = cos(tilt), sn = sin(tilt);
+  uv = vec2(cs * uv.x - sn * uv.y, sn * uv.x + cs * uv.y);
+  uv.x /= aspect;
+  uv = uv / (1.0 + abs(tilt) * 1.8) + 0.5 + weave;
   if (flipX > 0.5) uv.x = 1.0 - uv.x;
 
   // 옛 렌즈처럼 살짝 무르게
@@ -61,7 +71,7 @@ void main() {
   // 비네팅
   vec2 d = v - 0.5;
   float vig = smoothstep(0.95, 0.25, length(d * vec2(1.0, 0.92)));
-  l *= mix(0.35, 1.0, vig);
+  l *= mix(vigFloor, 1.0, vig);
 
   // 스크래치 (밝은 선은 끊어지게, 어두운 선은 가늘게)
   float sA = 1.0 - smoothstep(0.0, 0.0012, abs(v.x - scratchX));
@@ -120,33 +130,37 @@ export class FilmRenderer {
 
     this.u = {};
     for (const n of ['tex', 'uvScale', 'uvOffset', 'texel', 'res', 'weave', 'flipX', 'seed', 'flicker',
-      'grain', 'contrast', 'scratchA', 'scratchX', 'scratch2X', 'dustSeed', 'lo', 'hi']) {
+      'grain', 'contrast', 'tilt', 'vigFloor', 'scratchA', 'scratchX', 'scratch2X', 'dustSeed', 'lo', 'hi']) {
       this.u[n] = gl.getUniformLocation(prog, n);
     }
     gl.uniform1i(this.u.tex, 0);
 
     this.stock = STOCKS.silver;
+    this.intensity = 1; // 공포 장르는 더 거칠게
     this.fx = { seed: 0, flicker: 1, wx: 0, wy: 0, scratchLife: 0, scratchX: 0.5, scratch2X: -1, dustSeed: 0 };
     this.tick();
   }
 
   setStock(key) { this.stock = STOCKS[key] || STOCKS.silver; }
+  setIntensity(k) { this.intensity = k; }
 
   /** 프레임마다 한 번: 필름의 무작위 요소를 다음 상태로 */
   tick() {
-    const f = this.fx, r = Math.random;
+    const f = this.fx, r = Math.random, k = this.intensity;
     f.seed = r() * 100;
-    f.flicker = r() < 0.04 ? 0.84 + r() * 0.05 : 0.93 + r() * 0.09;
-    f.wx = Math.max(-0.003, Math.min(0.003, f.wx * 0.7 + (r() - 0.5) * 0.0025));
-    f.wy = Math.max(-0.005, Math.min(0.005, f.wy * 0.6 + (r() - 0.5) * 0.004));
+    if (k > 1 && r() < 0.06) f.flicker = 0.55 + r() * 0.2; // 전구가 나가는 듯한 깜빡임
+    else f.flicker = r() < 0.04 * k ? 0.84 + r() * 0.05 : 0.93 + r() * 0.09;
+    const wx = 0.003 * k, wy = 0.005 * k;
+    f.wx = Math.max(-wx, Math.min(wx, f.wx * 0.7 + (r() - 0.5) * 0.0025 * k));
+    f.wy = Math.max(-wy, Math.min(wy, f.wy * 0.6 + (r() - 0.5) * 0.004 * k));
     if (f.scratchLife > 0) {
       f.scratchLife--;
       f.scratchX += (r() - 0.5) * 0.002;
-    } else if (r() < 0.06) {
+    } else if (r() < 0.06 * k) {
       f.scratchLife = 3 + Math.floor(r() * 10);
       f.scratchX = 0.08 + r() * 0.84;
     }
-    f.scratch2X = r() < 0.1 ? r() : -1;
+    f.scratch2X = r() < 0.1 * k ? r() : -1;
     f.dustSeed = r() * 1000;
   }
 
@@ -157,7 +171,7 @@ export class FilmRenderer {
   }
 
   /** 업로드된 텍스처를 viewport 영역에 커버 크롭으로 그린다 */
-  render(sw, sh, { flipX = false, stock = null, viewport = null } = {}) {
+  render(sw, sh, { flipX = false, stock = null, viewport = null, tilt = 0 } = {}) {
     const gl = this.gl, u = this.u, f = this.fx;
     const st = stock ? (STOCKS[stock] || this.stock) : this.stock;
     const vp = viewport || [0, 0, this.canvas.width, this.canvas.height];
@@ -176,6 +190,8 @@ export class FilmRenderer {
     gl.uniform1f(u.flicker, f.flicker);
     gl.uniform1f(u.grain, st.grain);
     gl.uniform1f(u.contrast, st.contrast);
+    gl.uniform1f(u.tilt, tilt);
+    gl.uniform1f(u.vigFloor, st.vig ?? 0.35);
     gl.uniform1f(u.scratchA, f.scratchLife > 0 ? 0.55 : 0);
     gl.uniform1f(u.scratchX, f.scratchX);
     gl.uniform1f(u.scratch2X, f.scratch2X);

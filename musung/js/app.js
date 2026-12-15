@@ -2,7 +2,7 @@
 
 import { FilmRenderer, STOCKS, STOCK_ORDER } from './film.js';
 import { develop, OUT_W, OUT_H, pickMime } from './develop.js';
-import { composeLobby, randomTitle, loadFonts } from './cards.js';
+import { composeLobby, randomTitle, isGenreTitle, isScream, loadFonts } from './cards.js';
 import * as store from './store.js';
 
 const $ = s => document.querySelector(s);
@@ -21,6 +21,7 @@ const state = {
   stock: STOCKS[saved.stock] ? saved.stock : 'silver',
   fps: FPS_STEPS.includes(saved.fps) ? saved.fps : 18,
   timer: saved.timer || 0,
+  genre: saved.genre === 'horror' ? 'horror' : 'comedy',
   flash: saved.flash || 'off',
   facing: 'environment',
   screen: 'camera',
@@ -29,7 +30,7 @@ const state = {
   picking: false,
 };
 const persist = () => localStorage.setItem('musung', JSON.stringify({
-  mode: state.mode, stock: state.stock, fps: state.fps, timer: state.timer, flash: state.flash,
+  mode: state.mode, stock: state.stock, fps: state.fps, timer: state.timer, flash: state.flash, genre: state.genre,
 }));
 
 // ───────────────────────────── 공통 UI
@@ -94,7 +95,7 @@ async function startCamera() {
 }
 
 // ───────────────────────────── 레이아웃
-let renderer, pickArea = { top: 0, bottom: 0 };
+let renderer, pickArea = { top: 0, bottom: 0 }, previewTilt = 0;
 try { renderer = new FilmRenderer(vf); } catch (e) { $('#nocam p').textContent = e.message; }
 
 function layout() {
@@ -142,9 +143,14 @@ function applyUI() {
   $('#btn-timer').classList.toggle('active', !!state.timer);
   $$('#timer-opts button').forEach(b => b.classList.toggle('on', +b.dataset.timer === state.timer));
   $('#fps-label').textContent = state.fps + ' fps';
+  $('#genre-label').textContent = state.genre === 'horror' ? '공포' : '희극';
+  $('#btn-genre').classList.toggle('active', state.genre === 'horror');
   $('#btn-filter').classList.toggle('active', state.stock !== 'silver');
   $$('#picker button').forEach(b => b.classList.toggle('on', b.dataset.stock === state.stock));
-  if (renderer) renderer.setStock(state.stock);
+  // 공포 로비카드는 미리보기부터 공포 화면으로
+  const lobbyHorror = state.mode === 'lobby' && state.genre === 'horror';
+  if (renderer) { renderer.setStock(lobbyHorror ? 'crypt' : state.stock); renderer.setIntensity(lobbyHorror ? 1.9 : 1); }
+  previewTilt = lobbyHorror ? 0.05 : 0;
   layout();
 }
 
@@ -177,7 +183,7 @@ function loop(now) {
     const cells = [[0, y0 + hh], [hw, y0 + hh], [0, y0], [hw, y0]];
     STOCK_ORDER.forEach((k, i) => renderer.render(vw, vh, { flipX, stock: k, viewport: [cells[i][0], cells[i][1], i % 2 ? W - hw : hw, i < 2 ? H - hh : hh] }));
   } else {
-    renderer.render(vw, vh, { flipX });
+    renderer.render(vw, vh, { flipX, tilt: previewTilt });
   }
   if (state.recording) captureFrame(now);
 }
@@ -313,20 +319,35 @@ const mmss = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2
 function openEditor() {
   state.screen = 'editor';
   $('#editor').hidden = false;
-  $('#ed-title').value = randomTitle();
+  $('#ed-title').value = randomTitle(state.genre);
   const list = $('#ed-lines');
   list.innerHTML = '';
-  rec.titles.sort((a, b) => a.t - b.t).forEach(addLine);
-  $('#ed-note').innerHTML = SR
-    ? '찍는 동안 말한 내용이 대사 카드가 돼요. 소리는 남지 않아요.<br>시간 막대로 카드가 들어갈 위치를 옮길 수 있어요.'
-    : '이 브라우저는 음성인식을 지원하지 않아요. 대사 카드는 직접 추가해주세요.';
+  rec.titles.sort((a, b) => a.t - b.t).forEach(l => addLine({ ...l, scream: isScream(l.text) }));
+  setGenre(state.genre);
 }
 
-function addLine({ t, text }) {
+function setGenre(g) {
+  const title = $('#ed-title');
+  if (g !== state.genre && isGenreTitle(title.value, state.genre)) title.value = randomTitle(g); // 자동 제목이면 장르에 맞게 바꿔준다
+  state.genre = g;
+  persist();
+  $('#editor').classList.toggle('genre-horror', g === 'horror');
+  $$('#ed-genre button').forEach(b => b.classList.toggle('on', b.dataset.genre === g));
+  const base = SR
+    ? '찍는 동안 말한 내용이 대사 카드가 돼요. 소리는 남지 않아요.<br>시간 막대로 카드가 들어갈 위치를 옮길 수 있어요.'
+    : '이 브라우저는 음성인식을 지원하지 않아요. 대사 카드는 직접 추가해주세요.';
+  $('#ed-note').innerHTML = g === 'horror'
+    ? base + '<br><b>공포</b>: 느리게 재생되고, <span class="scream-chip">비명</span>을 켠 줄은 화면을 흔드는 비명 카드가 돼요.'
+    : base + '<br><b>희극</b>: 빨리 감기 + 래그타임 피아노.';
+  applyUI();
+}
+$$('#ed-genre button').forEach(b => b.onclick = () => setGenre(b.dataset.genre));
+
+function addLine({ t, text, scream = false }) {
   const max = Math.max(0.1, rec.duration - 0.2);
   const cell = document.createElement('div');
   cell.className = 'cell line';
-  cell.innerHTML = `<div class="row"><button class="del" aria-label="삭제"></button><span class="time"></span><input type="text" maxlength="60" placeholder="대사"></div><input type="range" min="0" step="0.1">`;
+  cell.innerHTML = `<div class="row"><button class="del" aria-label="삭제"></button><span class="time"></span><input type="text" maxlength="60" placeholder="대사"><button class="scream">비명</button></div><input type="range" min="0" step="0.1">`;
   const [del, time, input, range] = [cell.querySelector('.del'), cell.querySelector('.time'), cell.querySelector('input[type=text]'), cell.querySelector('input[type=range]')];
   input.value = text;
   range.max = max;
@@ -334,6 +355,10 @@ function addLine({ t, text }) {
   time.textContent = mmss(+range.value);
   range.oninput = () => { time.textContent = mmss(+range.value); };
   del.onclick = () => cell.remove();
+  const sc = cell.querySelector('.scream');
+  sc.classList.toggle('on', scream);
+  sc.onclick = () => sc.classList.toggle('on');
+  input.addEventListener('change', () => { if (isScream(input.value)) sc.classList.add('on'); });
   $('#ed-lines').appendChild(cell);
   return input;
 }
@@ -357,8 +382,9 @@ $('#ed-develop').onclick = async () => {
   const titles = $$('#ed-lines .line').map(c => ({
     t: +c.querySelector('input[type=range]').value,
     text: c.querySelector('input[type=text]').value.trim(),
-  })).filter(l => l.text);
-  const filmTitle = $('#ed-title').value.trim() || randomTitle();
+    scream: c.querySelector('.scream').classList.contains('on'),
+  })).filter(l => l.text || l.scream);
+  const filmTitle = $('#ed-title').value.trim() || randomTitle(state.genre);
   document.activeElement && document.activeElement.blur();
 
   $('#editor').hidden = true;
@@ -369,11 +395,11 @@ $('#ed-develop').onclick = async () => {
   label.textContent = '현상 중…';
   try {
     const out = await develop({
-      frames: rec.frames, fps: rec.fps, titles, filmTitle, stock: rec.stock, audioCtx: ac,
+      frames: rec.frames, fps: rec.fps, titles, filmTitle, stock: rec.stock, genre: state.genre, audioCtx: ac,
       comp: $('#dev-canvas'),
       onProgress: p => { bar.style.width = (p * 100).toFixed(1) + '%'; label.textContent = `현상 중… ${Math.round(p * 100)}%`; },
     });
-    const id = await store.add({ type: 'video', blob: out.blob, mime: out.mime, poster: out.poster, title: filmTitle, created: Date.now() });
+    const id = await store.add({ type: 'video', genre: state.genre, blob: out.blob, mime: out.mime, poster: out.poster, title: filmTitle, created: Date.now() });
     rec = null;
     $('#developing').hidden = true;
     await refreshThumb(true);
@@ -389,7 +415,7 @@ $('#ed-develop').onclick = async () => {
 
 // ───────────────────────────── 사진 / 로비카드
 let still = null;
-function renderStill() {
+function renderStill(horror = false) {
   const vw = video.videoWidth, vh = video.videoHeight;
   const W = 1080, H = 1440;
   if (!still) {
@@ -397,26 +423,27 @@ function renderStill() {
     c.width = W; c.height = H;
     still = new FilmRenderer(c);
   }
-  still.setStock(state.stock);
+  still.setStock(horror ? 'crypt' : state.stock);
+  still.setIntensity(horror ? 1.9 : 1);
   still.tick();
-  still.draw(video, vw, vh, { flipX: state.facing === 'user' });
+  still.draw(video, vw, vh, { flipX: state.facing === 'user', tilt: horror ? 0.05 : 0 });
   return still.canvas;
 }
 
 async function takePhoto() {
   if (!camReady || !video.videoWidth) return toast('카메라를 사용할 수 없어요');
   if (state.flash !== 'off') { restart($('#flashfx'), 'on'); await sleep(90); }
-  const shot = renderStill();
+  const lobby = state.mode === 'lobby';
+  const shot = renderStill(lobby && state.genre === 'horror');
   restart($('#blink'), 'on');
   let out = shot;
-  const lobby = state.mode === 'lobby';
   if (lobby) {
-    const title = randomTitle();
+    const title = randomTitle(state.genre);
     const copy = document.createElement('canvas');
     copy.width = shot.width; copy.height = shot.height;
     copy.getContext('2d').drawImage(shot, 0, 0);
     await loadFonts([title]);
-    out = composeLobby(copy, { title });
+    out = composeLobby(copy, { title, genre: state.genre });
   }
   const blob = await new Promise(r => out.toBlob(r, 'image/jpeg', 0.9));
   await store.add({ type: lobby ? 'lobby' : 'photo', blob, mime: 'image/jpeg', created: Date.now() });
@@ -460,6 +487,11 @@ $('#btn-fps').onclick = () => {
   state.fps = FPS_STEPS[(FPS_STEPS.indexOf(state.fps) + 1) % FPS_STEPS.length];
   persist(); applyUI();
   toast(`${state.fps} fps · 재생하면 ${(24 / state.fps).toFixed(1).replace('.0', '')}배 빠르게`);
+};
+$('#btn-genre').onclick = () => {
+  state.genre = state.genre === 'horror' ? 'comedy' : 'horror';
+  persist(); applyUI();
+  toast(state.genre === 'horror' ? '공포 로비카드' : '희극 로비카드');
 };
 $('#btn-flip').onclick = async () => {
   vfWrap.classList.add('switching');

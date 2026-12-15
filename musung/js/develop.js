@@ -1,10 +1,11 @@
 // 無聲 — 현상소
-// 찍어둔 프레임(낮은 fps)을 24fps로 재생해 빨라진 동작을 만들고,
-// 오프닝/대사/끝 카드와 아이리스, 피아노 반주를 붙여 영상 한 편으로 녹화한다.
+// 희극: 찍어둔 프레임(낮은 fps)을 24fps로 재생해 빨라진 동작을 만든다.
+// 공포: 반대로 느리게 늘이고, 가끔 필름이 걸린 듯 되감기/멈춤을 넣는다. 화면은 기울고 녹색으로 물든다.
+// 오프닝/대사/끝 카드와 아이리스, 반주를 붙여 영상 한 편으로 녹화한다.
 
 import { FilmRenderer } from './film.js';
-import { cardCanvas, loadFonts } from './cards.js';
-import { Piano } from './piano.js';
+import { cardCanvas, loadFonts, SCREAMS } from './cards.js';
+import { Piano, HorrorScore } from './piano.js';
 
 export const OUT_W = 540, OUT_H = 960, OUT_FPS = 24;
 
@@ -42,10 +43,12 @@ class FrameLoader {
 
 /**
  * @param frames  [{t, blob}] 원본 프레임 (540x960 JPEG)
- * @param titles  [{t, text}] 대사 자막 (t = 녹화 시작 후 초)
+ * @param titles  [{t, text, scream}] 대사 자막 (t = 녹화 시작 후 초)
+ * @param genre   'comedy' | 'horror'
  * @param comp    결과가 그려질 2D 캔버스 (화면에 보이는 미리보기 겸용)
  */
-export async function develop({ frames, fps, titles, filmTitle, stock, audioCtx, comp, onProgress = () => {} }) {
+export async function develop({ frames, fps, titles, filmTitle, stock, genre = 'comedy', audioCtx, comp, onProgress = () => {} }) {
+  const horror = genre === 'horror';
   const mime = pickMime();
   if (mime === null) throw new Error('이 브라우저는 영상 녹화를 지원하지 않아요');
 
@@ -53,19 +56,39 @@ export async function develop({ frames, fps, titles, filmTitle, stock, audioCtx,
 
   // ── 타임라인
   const plan = [];
-  const addCard = (canvas, sec) => { for (let i = 0, n = Math.round(sec * OUT_FPS); i < n; i++) plan.push({ card: canvas }); };
-  const addFrames = (a, b) => { for (let i = a; i < b; i++) plan.push({ frame: i }); };
+  const addCard = (canvas, sec, extra = {}) => {
+    for (let i = 0, n = Math.round(sec * OUT_FPS); i < n; i++) plan.push({ card: canvas, ...extra, hit: i === 0 && extra.hit });
+  };
+  // 공포는 원래 속도보다 느리게 (원본 1프레임을 출력 여러 프레임에 걸쳐 보여준다)
+  const perSrc = horror ? (OUT_FPS / fps) / 0.7 : 1;
+  let acc = 0;
+  const addFrames = (a, b) => {
+    for (let i = a; i < b; i++) {
+      acc += perSrc;
+      while (acc >= 1) { plan.push({ frame: i }); acc -= 1; }
+      if (horror && i - a > 6 && Math.random() < 0.025) {
+        if (Math.random() < 0.5) for (let j = i - 4; j <= i; j++) plan.push({ frame: j }); // 필름이 튀어 되감김
+        else for (let j = 0; j < 6; j++) plan.push({ frame: i }); // 멈칫
+      }
+    }
+  };
+  const card = (kind, text) => cardCanvas(OUT_W, OUT_H, { kind, text, genre });
 
-  addCard(cardCanvas(OUT_W, OUT_H, { kind: 'title', text: filmTitle }), 2.8);
+  addCard(card('title', filmTitle), horror ? 3.4 : 2.8);
   let cursor = 0;
   for (const t of [...titles].filter(t => t.text.trim()).sort((a, b) => a.t - b.t)) {
     let idx = frames.findIndex(f => f.t >= t.t);
     if (idx < 0) idx = frames.length;
     if (idx > cursor) { addFrames(cursor, idx); cursor = idx; }
-    addCard(cardCanvas(OUT_W, OUT_H, { kind: 'dialog', text: t.text.trim() }), cardSeconds(t.text));
+    if (horror && t.scream) {
+      const text = t.text.trim().length >= 2 ? t.text.trim() : SCREAMS[Math.floor(Math.random() * SCREAMS.length)];
+      addCard(card('scream', text), 1.4, { stock: 'blood', hit: true, shake: true });
+    } else {
+      addCard(card('dialog', t.text.trim()), cardSeconds(t.text));
+    }
   }
   addFrames(cursor, frames.length);
-  addCard(cardCanvas(OUT_W, OUT_H, { kind: 'end' }), 2.8);
+  addCard(card('end'), horror ? 3.4 : 2.8, { hit: horror });
 
   const total = plan.length;
   const footage = plan.map((p, k) => (p.frame !== undefined ? k : -1)).filter(k => k >= 0);
@@ -79,7 +102,10 @@ export async function develop({ frames, fps, titles, filmTitle, stock, audioCtx,
   const glCanvas = document.createElement('canvas');
   glCanvas.width = OUT_W; glCanvas.height = OUT_H;
   const film = new FilmRenderer(glCanvas);
-  film.setStock(stock);
+  film.setStock(horror ? 'crypt' : stock);
+  film.setIntensity(horror ? 1.9 : 1);
+  const tilt = horror ? (Math.random() < 0.5 ? -1 : 1) * (0.045 + Math.random() * 0.03) : 0;
+  let score = null;
   const loader = new FrameLoader(frames);
   const maxR = Math.hypot(OUT_W, OUT_H) / 2;
   let poster = null;
@@ -88,13 +114,21 @@ export async function develop({ frames, fps, titles, filmTitle, stock, audioCtx,
     const p = plan[k];
     film.tick();
     if (p.card) {
-      film.draw(p.card, OUT_W, OUT_H);
+      film.draw(p.card, OUT_W, OUT_H, { stock: p.stock });
     } else {
       const bmp = await loader.get(p.frame);
-      if (bmp) film.draw(bmp, bmp.width, bmp.height);
-      else film.render(OUT_W, OUT_H); // 디코딩 실패 시 직전 텍스처 유지
+      if (bmp) film.draw(bmp, bmp.width, bmp.height, { tilt });
+      else film.render(OUT_W, OUT_H, { tilt }); // 디코딩 실패 시 직전 텍스처 유지
     }
-    ctx.drawImage(glCanvas, 0, 0);
+    if (p.shake) {
+      const a = 14;
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, OUT_W, OUT_H);
+      ctx.drawImage(glCanvas, (Math.random() - 0.5) * a, (Math.random() - 0.5) * a);
+    } else {
+      ctx.drawImage(glCanvas, 0, 0);
+    }
+    if (p.hit && score) score.hit(p.shake ? 1 : 0.6);
 
     // 아이리스 인/아웃
     let r = null;
@@ -120,7 +154,8 @@ export async function develop({ frames, fps, titles, filmTitle, stock, audioCtx,
   // ── 녹화
   const vstream = comp.captureStream(OUT_FPS);
   const dest = audioCtx.createMediaStreamDestination();
-  const piano = new Piano(audioCtx, dest, { fps });
+  const piano = horror ? new HorrorScore(audioCtx, dest, { fps }) : new Piano(audioCtx, dest, { fps });
+  score = piano;
   const stream = new MediaStream([...vstream.getVideoTracks(), ...dest.stream.getAudioTracks()]);
   const rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 5_000_000 } : {});
   const chunks = [];

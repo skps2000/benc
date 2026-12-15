@@ -49,6 +49,7 @@
       <button data-flash="auto">자동</button><button data-flash="on">켬</button><button data-flash="off">끔</button>
     </div>
     <button id="btn-fps" class="tb"><span id="fps-label">18 fps</span></button>
+    <button id="btn-genre" class="tb"><span id="genre-label">희극</span></button>
     <button id="btn-timer" class="tb" aria-label="타이머">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="7.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M12 13V8.6M10 3.2h4M12 3.2v2.3M18.2 6.3l1.3-1.3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
       <span id="timer-label"></span>
@@ -86,6 +87,7 @@
       <button id="ed-develop" class="bold">현상</button>
     </nav>
     <div class="scroll">
+      <div class="seg-wrap"><div class="seg" id="ed-genre"><button data-genre="comedy">희극</button><button data-genre="horror">공포</button></div></div>
       <p class="group-title">제목</p>
       <div class="group"><div class="cell"><input id="ed-title" type="text" maxlength="30" autocomplete="off"></div></div>
       <p class="group-title">대사 카드</p>
