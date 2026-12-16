@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="robots" content="noindex, nofollow">
+<title>끼니 — 먹을 것만 모은 핫딜</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="nav" id="nav">
+  <div class="nav-bar"><span class="nav-title" id="navTitle">끼니</span></div>
+</header>
+
+<main>
+  <section class="hero">
+    <p class="eyebrow" id="updated">불러오는 중…</p>
+    <h1 class="large-title">끼니</h1>
+    <p class="lede">먹을 것만 골라, 단위가격으로 비교해 드려요.</p>
+  </section>
+
+  <label class="search">
+    <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M13 13l5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    <input id="q" type="search" placeholder="삼겹살, 생수, 라면…" autocomplete="off" enterkeyhint="search">
+  </label>
+
+  <div class="segmented" role="tablist" id="mode">
+    <button role="tab" aria-selected="true" data-mode="grocery">장보기</button>
+    <button role="tab" aria-selected="false" data-mode="out">외식·배달</button>
+  </div>
+
+  <nav class="chips" id="chips" aria-label="카테고리"></nav>
+
+  <div class="toolbar">
+    <span id="count" class="muted"></span>
+    <div class="sort">
+      <button data-sort="recent" aria-pressed="true">최신순</button>
+      <button data-sort="unit" aria-pressed="false">단위가격순</button>
+    </div>
+  </div>
+
+  <ul class="list" id="list"></ul>
+  <p class="empty" id="empty" hidden>조건에 맞는 딜이 없어요.</p>
+
+  <footer class="foot">
+    <p><strong>비공개 파일럿</strong> · 출처 게시판의 공개 RSS·목록에서 <em>제목과 링크</em>만 가져와 정리합니다. 본문·이미지·작성자는 저장하지 않으며, 자세한 내용은 원문에서 확인하세요.</p>
+    <p id="sources"></p>
+    <p>단위가격은 제목에서 읽은 값으로 계산한 추정치예요. 구매 전 원문과 판매처 가격을 꼭 확인하세요.</p>
+  </footer>
+</main>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

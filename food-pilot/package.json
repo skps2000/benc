@@ -1,0 +1,14 @@
+{
+  "name": "food-deal-pilot",
+  "private": true,
+  "version": "0.1.0",
+  "description": "먹을 것만 모아 단위가격으로 비교하는 핫딜 피드 (파일럿)",
+  "type": "module",
+  "engines": { "node": ">=22.21" },
+  "scripts": {
+    "test": "node --test collector/test/*.test.js",
+    "collect": "NODE_USE_ENV_PROXY=1 node collector/collect.js",
+    "backfill": "NODE_USE_ENV_PROXY=1 node collector/collect.js --pages 10",
+    "serve": "node collector/serve.js"
+  }
+}
